@@ -1,0 +1,516 @@
+import { useState, useEffect, useRef } from “react”;
+import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from “recharts”;
+
+const CATEGORY_COLORS = {
+“Alimentación”: “#f5a623”, “Transporte”: “#3498db”, “Entretenimiento”: “#e94560”,
+“Salud”: “#2ecc71”, “Educación”: “#9b59b6”, “Servicios”: “#1abc9c”,
+“Ropa”: “#e67e22”, “Ahorro”: “#27ae60”, “Deuda”: “#c0392b”, “Ingreso”: “#2ecc71”, “Otro”: “#95a5a6”,
+};
+const MONTHS = [“Ene”,“Feb”,“Mar”,“Abr”,“May”,“Jun”,“Jul”,“Ago”,“Sep”,“Oct”,“Nov”,“Dic”];
+const COLORS = [”#f5a623”,”#3498db”,”#e94560”,”#2ecc71”,”#9b59b6”,”#1abc9c”,”#e67e22”,”#95a5a6”];
+
+function fmt(n) {
+return new Intl.NumberFormat(“es-MX”, { style: “currency”, currency: “MXN”, minimumFractionDigits: 0 }).format(n || 0);
+}
+
+function EntryRow({ e, onDelete }) {
+const isIncome = e.type === “ingreso”;
+return (
+<div style={{
+display: “flex”, alignItems: “center”, justifyContent: “space-between”,
+padding: “9px 10px”, borderRadius: “8px”, marginBottom: “3px”,
+background: e.isDigital ? “rgba(59,130,246,0.05)” : “transparent”,
+borderLeft: e.isDigital ? “2px solid #3b82f6” : “2px solid #e8e4dc”,
+}}>
+<div style={{ display: “flex”, alignItems: “center”, gap: “9px”, flex: 1, minWidth: 0 }}>
+<span style={{ width: 7, height: 7, borderRadius: “50%”, background: CATEGORY_COLORS[e.category] || “#ccc”, flexShrink: 0 }} />
+<div style={{ minWidth: 0 }}>
+<div style={{ fontSize: “13px”, fontWeight: 500, whiteSpace: “nowrap”, overflow: “hidden”, textOverflow: “ellipsis” }}>{e.description}</div>
+<div style={{ fontSize: “10px”, display: “flex”, alignItems: “center”, gap: “4px”, flexWrap: “wrap”, marginTop: “2px” }}>
+{e.isDigital && <span style={{ background: “#dbeafe”, color: “#1d4ed8”, borderRadius: “3px”, padding: “0 4px”, fontWeight: 600 }}>{e.paymentMethod}</span>}
+{e.subcuenta && e.subcuenta !== e.description && <span style={{ color: “#bbb” }}>{e.subcuenta}</span>}
+<span style={{ color: “#ccc” }}>{e.date}</span>
+</div>
+</div>
+</div>
+<div style={{ display: “flex”, alignItems: “center”, gap: “8px”, flexShrink: 0 }}>
+<span style={{ fontSize: “13px”, fontWeight: 600, color: isIncome ? “#2ecc71” : “#e94560” }}>
+{isIncome ? “+” : “-”}{fmt(e.amount)}
+</span>
+<button onClick={() => onDelete(e.id)} style={{ background: “none”, border: “none”, cursor: “pointer”, color: “#ddd”, fontSize: “16px”, padding: “0 2px”, lineHeight: 1 }}>×</button>
+</div>
+</div>
+);
+}
+
+function Section({ label, items, color, totalColor, onDelete, emptyText }) {
+const total = items.reduce((s, e) => s + e.amount, 0);
+return (
+<div style={{ marginBottom: “4px” }}>
+<div style={{ display: “flex”, justifyContent: “space-between”, alignItems: “center”, marginBottom: “6px” }}>
+<span style={{ fontSize: “10px”, letterSpacing: “0.1em”, fontWeight: 700, color }}>{label}</span>
+<span style={{ fontSize: “12px”, fontWeight: 600, color: totalColor || color }}>{fmt(total)}</span>
+</div>
+{items.length === 0
+? <div style={{ fontSize: “11px”, color: “#ccc”, padding: “6px 0 8px”, textAlign: “center” }}>{emptyText || “Sin registros”}</div>
+: items.map(e => <EntryRow key={e.id} e={e} onDelete={onDelete} />)
+}
+</div>
+);
+}
+
+function DebtRow({ d, onToggle, onDelete }) {
+return (
+<div style={{
+display: “flex”, alignItems: “center”, justifyContent: “space-between”,
+padding: “9px 10px”, borderRadius: “8px”, marginBottom: “3px”,
+background: d.isDigital ? “rgba(59,130,246,0.05)” : “transparent”,
+borderLeft: d.isDigital ? “2px solid #3b82f6” : “2px solid #e8e4dc”,
+opacity: d.paid ? 0.4 : 1,
+}}>
+<div style={{ flex: 1, minWidth: 0 }}>
+<div style={{ fontSize: “13px”, fontWeight: 500, textDecoration: d.paid ? “line-through” : “none” }}>{d.description}</div>
+<div style={{ fontSize: “10px”, color: “#bbb”, display: “flex”, gap: “5px”, alignItems: “center”, marginTop: “2px” }}>
+{d.isDigital && <span style={{ background: “#dbeafe”, color: “#1d4ed8”, borderRadius: “3px”, padding: “0 4px”, fontWeight: 600 }}>{d.paymentMethod}</span>}
+<span>{d.date}</span>
+{d.paid && <span style={{ background: “#e8f5e9”, color: “#27ae60”, borderRadius: “3px”, padding: “0 4px” }}>✓ liquidada</span>}
+</div>
+</div>
+<div style={{ display: “flex”, alignItems: “center”, gap: “6px”, flexShrink: 0 }}>
+<span style={{ fontSize: “13px”, fontWeight: 600, color: d.paid ? “#aaa” : (d.debtType === “pagar” ? “#e94560” : “#f59e0b”) }}>{fmt(d.amount)}</span>
+<button onClick={() => onToggle(d.id)} style={{ background: “none”, border: “1px solid #ddd”, borderRadius: “5px”, padding: “2px 7px”, fontSize: “10px”, cursor: “pointer”, color: “#888”, fontFamily: “inherit” }}>
+{d.paid ? “↩” : “✓”}
+</button>
+<button onClick={() => onDelete(d.id)} style={{ background: “none”, border: “none”, cursor: “pointer”, color: “#ddd”, fontSize: “16px”, padding: “0 2px” }}>×</button>
+</div>
+</div>
+);
+}
+
+export default function FinanzasApp() {
+const [tab, setTab]         = useState(“diario”);
+const [entries, setEntries] = useState(() => { try { return JSON.parse(localStorage.getItem(“fin_entries”) || “[]”); } catch { return []; } });
+const [debts, setDebts]     = useState(() => { try { return JSON.parse(localStorage.getItem(“fin_debts”)   || “[]”); } catch { return []; } });
+const [budgets, setBudgets] = useState(() => { try { return JSON.parse(localStorage.getItem(“fin_budgets”) || “{}”); } catch { return {}; } });
+const [input, setInput]     = useState(””);
+const [aiLoading, setAiLoading] = useState(false);
+const [aiMsg, setAiMsg]     = useState(””);
+const [selMonth, setSelMonth] = useState(new Date().getMonth());
+const [selYear]               = useState(new Date().getFullYear());
+const textRef = useRef();
+
+useEffect(() => { localStorage.setItem(“fin_entries”, JSON.stringify(entries)); }, [entries]);
+useEffect(() => { localStorage.setItem(“fin_debts”,   JSON.stringify(debts));   }, [debts]);
+useEffect(() => { localStorage.setItem(“fin_budgets”, JSON.stringify(budgets)); }, [budgets]);
+
+// ── Live derived data ──────────────────────────────────────────────
+const me = entries.filter(e => {
+const d = new Date(e.date);
+return d.getMonth() === selMonth && d.getFullYear() === selYear;
+});
+
+const sum = arr => arr.reduce((s, e) => s + (e.amount || 0), 0);
+
+const incDigital  = me.filter(e => e.type === “ingreso” &&  e.isDigital);
+const incCash     = me.filter(e => e.type === “ingreso” && !e.isDigital);
+const expDigital  = me.filter(e => e.type === “gasto”   &&  e.isDigital);
+const expCash     = me.filter(e => e.type === “gasto”   && !e.isDigital);
+
+const tIncDigital  = sum(incDigital);
+const tIncCash     = sum(incCash);
+const tExpDigital  = sum(expDigital);
+const tExpCash     = sum(expCash);
+const tIncome      = tIncDigital + tIncCash;
+const tExpense     = tExpDigital + tExpCash;
+
+const debtsToPay     = debts.filter(d => d.debtType === “pagar”);
+const debtsToCollect = debts.filter(d => d.debtType === “cobrar”);
+const pendingPay     = sum(debtsToPay.filter(d => !d.paid));
+const pendingCollect = sum(debtsToCollect.filter(d => !d.paid));
+
+const disponible = tIncome - tExpense;
+
+const expByCat = {};
+me.filter(e => e.type === “gasto”).forEach(e => { expByCat[e.category] = (expByCat[e.category] || 0) + e.amount; });
+const pieData = Object.entries(expByCat).map(([name, value]) => ({ name, value }));
+
+const last6 = Array.from({ length: 6 }, (_, i) => {
+const d = new Date(selYear, selMonth - 5 + i, 1);
+return { label: MONTHS[d.getMonth()], m: d.getMonth(), y: d.getFullYear() };
+});
+const barData = last6.map(({ label, m, y }) => {
+const es = entries.filter(e => { const d = new Date(e.date); return d.getMonth() === m && d.getFullYear() === y; });
+return { name: label, Ingresos: sum(es.filter(e => e.type === “ingreso”)), Gastos: sum(es.filter(e => e.type === “gasto”)) };
+});
+
+// ── Shorthand parser ───────────────────────────────────────────────
+function parseShorthand(text) {
+const lines = text.split(”\n”).map(l => l.trim()).filter(Boolean);
+const results = [];
+const re = /^([+-])$?([\d,]+(?:.\d{1,2})?)\s*[-–]\s*(.+?)(?:\s*[-–]\s*(.+?))?(?:\s*(([^)]+)))?(?:\s*[(pagar|cobrar)])?\s*$/i;
+for (const line of lines) {
+const m = line.match(re);
+if (!m) return null;
+const [, sign, amtStr, p2, p3, cuenta, debtKind] = m;
+const amount = parseFloat(amtStr.replace(/,/g, “”));
+const type = sign === “+” ? “ingreso” : “gasto”;
+const subcuenta = p2.trim();
+const rawDesc = p3 ? p3.trim() : subcuenta;
+const description = rawDesc.replace(/\s*([^)]*)\s*$/, “”).trim();
+const pm = cuenta ? cuenta.trim() : “efectivo”;
+const isDigital = pm.toLowerCase() !== “efectivo”;
+results.push({ type, amount, subcuenta, description, paymentMethod: pm, isDigital, debtKind: debtKind || null, date: new Date().toISOString().slice(0,10) });
+}
+return results.length ? results : null;
+}
+
+// ── Register ───────────────────────────────────────────────────────
+async function handleRegister() {
+if (!input.trim()) return;
+setAiLoading(true); setAiMsg(””);
+
+```
+const shorthand = parseShorthand(input.trim());
+if (shorthand) {
+  try {
+    const catPrompt = `Categoriza cada movimiento. Categorías: Alimentación,Transporte,Entretenimiento,Salud,Educación,Servicios,Ropa,Ahorro,Deuda,Ingreso,Otro.
+```
+
+Movimientos:
+${shorthand.map((m, i) => `${i+1}. tipo=${m.type} subcuenta=${m.subcuenta} desc=${m.description}`).join(”\n”)}
+Responde SOLO JSON array en orden. Ej: [“Alimentación”,“Ingreso”]`;
+const res = await fetch(“https://api.anthropic.com/v1/messages”, {
+method: “POST”, headers: { “Content-Type”: “application/json” },
+body: JSON.stringify({ model: “claude-sonnet-4-20250514”, max_tokens: 200, messages: [{ role: “user”, content: catPrompt }] })
+});
+const data = await res.json();
+const cats = JSON.parse(data.content.map(b => b.text||””).join(””).replace(/`json|`/g,””).trim());
+shorthand.forEach((m, i) => { m.category = cats[i] || “Otro”; });
+} catch { shorthand.forEach(m => { m.category = m.type === “ingreso” ? “Ingreso” : “Otro”; }); }
+
+```
+  const newEntries = [], newDebts = [];
+  shorthand.forEach(m => {
+    const id = Date.now() + Math.random();
+    if (m.debtKind) {
+      newDebts.push({ id, amount: m.amount, description: m.description, subcuenta: m.subcuenta, paymentMethod: m.paymentMethod, isDigital: m.isDigital, debtType: m.debtKind, date: m.date, paid: false, category: m.category });
+    } else {
+      newEntries.push({ id, ...m });
+    }
+  });
+  if (newEntries.length) setEntries(p => [...p, ...newEntries]);
+  if (newDebts.length)   setDebts(p => [...p, ...newDebts]);
+  setAiMsg(`✓ ${[...newEntries, ...newDebts].map(e => `${e.type==="ingreso"?"+":"-"}${fmt(e.amount)} ${e.description}`).join(", ")}`);
+  setInput(""); setAiLoading(false); return;
+}
+
+// AI fallback
+try {
+  const prompt = `Eres asistente de finanzas. El usuario escribió: "${input}"
+```
+
+Extrae movimientos. Devuelve SOLO JSON array sin backticks:
+{
+“type”:“ingreso”|“gasto”,
+“amount”:número,
+“category”:“Alimentación”|“Transporte”|“Entretenimiento”|“Salud”|“Educación”|“Servicios”|“Ropa”|“Ahorro”|“Deuda”|“Ingreso”|“Otro”,
+“description”:string,
+“subcuenta”:string,
+“paymentMethod”:string (nombre banco o “efectivo”),
+“isDigital”:boolean,
+“debtKind”:“pagar”|“cobrar”|null,
+“date”:“YYYY-MM-DD” (hoy=${new Date().toISOString().slice(0,10)})
+}`; const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, messages: [{ role: "user", content: prompt }] }) }); const data = await res.json(); const parsed = JSON.parse(data.content.map(b=>b.text||"").join("").replace(/```json|```/g,"").trim()); const newEntries = [], newDebts = []; parsed.forEach(item => { const id = Date.now() + Math.random(); if (item.debtKind) newDebts.push({ id, ...item, paid: false, debtType: item.debtKind }); else newEntries.push({ id, ...item }); }); if (newEntries.length) setEntries(p => [...p, ...newEntries]); if (newDebts.length)   setDebts(p => [...p, ...newDebts]); setAiMsg(`✓ ${parsed.map(p=>`${p.type==="ingreso"?"+":"-"}${fmt(p.amount)} ${p.description}`).join(”, “)}`);
+setInput(””);
+} catch { setAiMsg(“No pude entender. Intenta: -$300 - personal - ropa (nu)”); }
+setAiLoading(false);
+}
+
+const deleteEntry = id => setEntries(p => p.filter(e => e.id !== id));
+const deleteDebt  = id => setDebts(p => p.filter(d => d.id !== id));
+const toggleDebt  = id => setDebts(p => p.map(d => d.id===id ? {…d, paid:!d.paid} : d));
+
+const TABS = [
+{ id: “diario”,      label: “Diario” },
+{ id: “resumen”,     label: “Resumen” },
+{ id: “deudas”,      label: “Deudas” },
+{ id: “presupuesto”, label: “Presupuesto” },
+];
+
+return (
+<div style={{ fontFamily: “‘DM Mono’,‘Courier New’,monospace”, background: “#f7f5f0”, minHeight: “100vh”, color: “#1a1a1a” }}>
+<style>{`@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Playfair+Display:wght@700&display=swap'); *{box-sizing:border-box;margin:0;padding:0} ::-webkit-scrollbar{width:4px} ::-webkit-scrollbar-thumb{background:#ccc;border-radius:2px} .tab-btn{background:none;border:none;cursor:pointer;padding:10px 13px;font-family:inherit;font-size:12px;color:#666;letter-spacing:.04em;border-bottom:2px solid transparent;transition:all .2s;white-space:nowrap;flex-shrink:0} .tab-btn.active{color:#f7f5f0;border-bottom-color:#f7f5f0;font-weight:500} .card{background:#fff;border:1px solid #e8e4dc;border-radius:12px;padding:16px;margin-bottom:14px} .btn-p{background:#1a1a1a;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-family:inherit;font-size:13px;cursor:pointer;transition:opacity .2s} .btn-p:hover{opacity:.8} .btn-p:disabled{opacity:.35;cursor:not-allowed} .inp{width:100%;border:1px solid #ddd8ce;background:#fff;border-radius:10px;padding:12px 14px;font-family:inherit;font-size:13px;color:#1a1a1a;outline:none;resize:none;line-height:1.6;transition:border-color .2s} .inp:focus{border-color:#1a1a1a} .chip{background:#f7f5f0;border:1px solid #e0dbd2;border-radius:6px;padding:3px 8px;font-size:10px;color:#888;font-family:inherit;cursor:pointer} .chip:hover{background:#ebe8e1} .divider{height:1px;background:#f0ece4;margin:10px 0} textarea{min-height:68px}`}</style>
+
+```
+  {/* HEADER */}
+  <div style={{ background: "#1a1a1a", color: "#f7f5f0", padding: "18px 18px 0" }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+      <div>
+        <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "20px", fontWeight: 700 }}>mis finanzas</div>
+        <div style={{ fontSize: "10px", color: "#555", marginTop: "1px", letterSpacing: ".08em" }}>{MONTHS[selMonth].toUpperCase()} {selYear}</div>
+      </div>
+      <select value={selMonth} onChange={e => setSelMonth(Number(e.target.value))}
+        style={{ background: "#2a2a2a", color: "#f7f5f0", border: "1px solid #333", borderRadius: "6px", padding: "5px 8px", fontFamily: "inherit", fontSize: "11px", outline: "none", cursor: "pointer" }}>
+        {MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}
+      </select>
+    </div>
+
+    {/* Balance general */}
+    <div style={{ background: "#111", borderRadius: "10px", padding: "14px 16px", display: "flex", gap: "16px", marginBottom: "10px" }}>
+      <div style={{ flex: 1, borderRight: "1px solid #222", paddingRight: "14px" }}>
+        <div style={{ fontSize: "9px", color: "#444", letterSpacing: ".1em", marginBottom: "4px" }}>DINERO DISPONIBLE</div>
+        <div style={{ fontSize: "22px", fontWeight: 700, color: disponible >= 0 ? "#2ecc71" : "#e94560", letterSpacing: "-0.03em" }}>{fmt(disponible)}</div>
+        <div style={{ fontSize: "9px", color: "#333", marginTop: "3px" }}>ingresos − gastos del mes</div>
+      </div>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontSize: "9px", color: "#444", letterSpacing: ".1em", marginBottom: "4px" }}>PENDIENTE POR PAGAR</div>
+        <div style={{ fontSize: "22px", fontWeight: 700, color: pendingPay > 0 ? "#e94560" : "#333", letterSpacing: "-0.03em" }}>{fmt(pendingPay)}</div>
+        <div style={{ fontSize: "9px", color: "#333", marginTop: "3px" }}>deudas sin liquidar</div>
+      </div>
+    </div>
+
+    {/* 4-col sub-totals */}
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", borderTop: "1px solid #222", marginBottom: "0" }}>
+      {[
+        { l: "ING 💳", v: tIncDigital,  c: "#60a5fa" },
+        { l: "ING 💵", v: tIncCash,     c: "#4ade80" },
+        { l: "GTO 💳", v: tExpDigital,  c: "#c084fc" },
+        { l: "GTO 💵", v: tExpCash,     c: "#f87171" },
+      ].map((s, i, arr) => (
+        <div key={s.l} style={{ textAlign: "center", padding: "10px 4px", borderRight: i < arr.length-1 ? "1px solid #222" : "none" }}>
+          <div style={{ fontSize: "9px", color: "#444", letterSpacing: ".05em", marginBottom: "3px" }}>{s.l}</div>
+          <div style={{ fontSize: "12px", color: s.c, fontWeight: 600 }}>{fmt(s.v)}</div>
+        </div>
+      ))}
+    </div>
+
+    {/* Tabs */}
+    <div style={{ display: "flex", marginTop: "4px", overflowX: "auto" }}>
+      {TABS.map(t => (
+        <button key={t.id} className={`tab-btn ${tab===t.id?"active":""}`} onClick={() => setTab(t.id)}>{t.label}</button>
+      ))}
+    </div>
+  </div>
+
+  {/* CONTENT */}
+  <div style={{ padding: "14px 14px 80px" }}>
+
+    {/* ═══ DIARIO ═══ */}
+    {tab === "diario" && (
+      <>
+        <div className="card">
+          <div style={{ fontSize: "10px", color: "#aaa", letterSpacing: ".08em", marginBottom: "8px" }}>NUEVO MOVIMIENTO</div>
+          <div style={{ display: "flex", gap: "5px", marginBottom: "8px", flexWrap: "wrap" }}>
+            {["-$300 - personal - ropa (nu)", "+$15000 - personal - sueldo (bbva)", "-$80 - personal - tacos", "-$500 - personal - deuda Luis [pagar]", "+$300 - personal - te deben Ana [cobrar]"].map((ex, i) => (
+              <button key={i} className="chip" onClick={() => setInput(p => p ? p+"\n"+ex : ex)}>{ex}</button>
+            ))}
+          </div>
+          <textarea className="inp" ref={textRef}
+            placeholder={"-$300 - personal - ropa (nu)      ← gasto digital nu\n-$80  - personal - tacos            ← gasto efectivo\n+$15000 - personal - sueldo (bbva)  ← ingreso digital\n-$500 - personal - deuda Luis [pagar]  ← deuda por pagar"}
+            value={input} onChange={e => setInput(e.target.value)}
+            onKeyDown={e => { if (e.key==="Enter" && e.metaKey) handleRegister(); }}
+          />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "8px" }}>
+            {aiMsg
+              ? <span style={{ fontSize: "11px", color: aiMsg.startsWith("✓") ? "#2ecc71" : "#e94560" }}>{aiMsg}</span>
+              : <span style={{ fontSize: "10px", color: "#bbb" }}>⌘+Enter · (banco)=digital · [pagar/cobrar]=deuda</span>
+            }
+            <button className="btn-p" onClick={handleRegister} disabled={aiLoading || !input.trim()}>
+              {aiLoading ? "Procesando…" : "Registrar →"}
+            </button>
+          </div>
+        </div>
+
+        {/* INGRESOS */}
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+            <span style={{ fontSize: "10px", color: "#999", letterSpacing: ".08em" }}>INGRESOS — {MONTHS[selMonth].toUpperCase()}</span>
+            <span style={{ fontSize: "13px", fontWeight: 700, color: "#2ecc71" }}>{fmt(tIncome)}</span>
+          </div>
+          <Section label="💳 DIGITAL" items={[...incDigital].reverse()} color="#3b82f6" onDelete={deleteEntry} emptyText="Sin ingresos digitales" />
+          <div className="divider" />
+          <Section label="💵 EFECTIVO" items={[...incCash].reverse()} color="#888" onDelete={deleteEntry} emptyText="Sin ingresos en efectivo" />
+        </div>
+
+        {/* GASTOS */}
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+            <span style={{ fontSize: "10px", color: "#999", letterSpacing: ".08em" }}>GASTOS — {MONTHS[selMonth].toUpperCase()}</span>
+            <span style={{ fontSize: "13px", fontWeight: 700, color: "#e94560" }}>{fmt(tExpense)}</span>
+          </div>
+          <Section label="💳 DIGITAL" items={[...expDigital].reverse()} color="#3b82f6" onDelete={deleteEntry} emptyText="Sin gastos digitales" />
+          <div className="divider" />
+          <Section label="💵 EFECTIVO" items={[...expCash].reverse()} color="#888" onDelete={deleteEntry} emptyText="Sin gastos en efectivo" />
+        </div>
+      </>
+    )}
+
+    {/* ═══ RESUMEN ═══ */}
+    {tab === "resumen" && (
+      <>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "14px" }}>
+          {[
+            { label: "Ing. Digital",  val: tIncDigital,  color: "#3b82f6",  sign: "+" },
+            { label: "Ing. Efectivo", val: tIncCash,     color: "#2ecc71",  sign: "+" },
+            { label: "Gto. Digital",  val: tExpDigital,  color: "#8b5cf6",  sign: "-" },
+            { label: "Gto. Efectivo", val: tExpCash,     color: "#e94560",  sign: "-" },
+          ].map(c => (
+            <div key={c.label} style={{ background: "#fff", border: "1px solid #e8e4dc", borderRadius: "10px", padding: "14px", textAlign: "center" }}>
+              <div style={{ fontSize: "10px", color: "#aaa", letterSpacing: ".06em", marginBottom: "4px" }}>{c.label.toUpperCase()}</div>
+              <div style={{ fontSize: "17px", fontWeight: 700, color: c.color }}>{c.sign}{fmt(c.val)}</div>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "14px" }}>
+          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "10px", padding: "14px", textAlign: "center" }}>
+            <div style={{ fontSize: "10px", color: "#92400e", marginBottom: "4px" }}>POR COBRAR</div>
+            <div style={{ fontSize: "17px", fontWeight: 700, color: "#f59e0b" }}>{fmt(pendingCollect)}</div>
+          </div>
+          <div style={{ background: "#fff1f2", border: "1px solid #fecdd3", borderRadius: "10px", padding: "14px", textAlign: "center" }}>
+            <div style={{ fontSize: "10px", color: "#9f1239", marginBottom: "4px" }}>POR PAGAR</div>
+            <div style={{ fontSize: "17px", fontWeight: 700, color: "#e94560" }}>{fmt(pendingPay)}</div>
+          </div>
+        </div>
+
+        {pieData.length > 0 && (
+          <div className="card">
+            <div style={{ fontSize: "10px", color: "#999", letterSpacing: ".08em", marginBottom: "12px" }}>GASTOS POR CATEGORÍA</div>
+            <ResponsiveContainer width="100%" height={180}>
+              <PieChart>
+                <Pie data={pieData} cx="50%" cy="50%" innerRadius={50} outerRadius={80} dataKey="value" paddingAngle={3}>
+                  {pieData.map((_, i) => <Cell key={i} fill={CATEGORY_COLORS[pieData[i].name] || COLORS[i % COLORS.length]} />)}
+                </Pie>
+                <Tooltip formatter={v => fmt(v)} />
+              </PieChart>
+            </ResponsiveContainer>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+              {pieData.map((d, i) => (
+                <span key={i} style={{ fontSize: "10px", display: "flex", alignItems: "center", gap: "3px" }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: CATEGORY_COLORS[d.name] || COLORS[i % COLORS.length], display: "inline-block" }} />
+                  {d.name}: {fmt(d.value)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="card">
+          <div style={{ fontSize: "10px", color: "#999", letterSpacing: ".08em", marginBottom: "12px" }}>ÚLTIMOS 6 MESES</div>
+          <ResponsiveContainer width="100%" height={155}>
+            <BarChart data={barData} barSize={12}>
+              <XAxis dataKey="name" tick={{ fontSize: 10, fill: "#aaa" }} axisLine={false} tickLine={false} />
+              <YAxis hide />
+              <Tooltip formatter={v => fmt(v)} />
+              <Bar dataKey="Ingresos" fill="#2ecc71" radius={[3,3,0,0]} />
+              <Bar dataKey="Gastos"   fill="#e94560" radius={[3,3,0,0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </>
+    )}
+
+    {/* ═══ DEUDAS ═══ */}
+    {tab === "deudas" && (
+      <>
+        {/* Balance deudas */}
+        <div style={{ background: "#1a1a1a", borderRadius: "12px", padding: "16px", marginBottom: "14px", display: "flex" }}>
+          <div style={{ flex: 1, borderRight: "1px solid #2a2a2a", paddingRight: "14px" }}>
+            <div style={{ fontSize: "9px", color: "#444", letterSpacing: ".1em", marginBottom: "4px" }}>TE DEBEN COBRAR</div>
+            <div style={{ fontSize: "20px", fontWeight: 700, color: "#f59e0b" }}>{fmt(pendingCollect)}</div>
+            <div style={{ fontSize: "9px", color: "#333", marginTop: "2px" }}>{debtsToCollect.filter(d=>!d.paid).length} pendientes</div>
+          </div>
+          <div style={{ flex: 1, paddingLeft: "14px" }}>
+            <div style={{ fontSize: "9px", color: "#444", letterSpacing: ".1em", marginBottom: "4px" }}>DEBES PAGAR</div>
+            <div style={{ fontSize: "20px", fontWeight: 700, color: "#e94560" }}>{fmt(pendingPay)}</div>
+            <div style={{ fontSize: "9px", color: "#333", marginTop: "2px" }}>{debtsToPay.filter(d=>!d.paid).length} pendientes</div>
+          </div>
+        </div>
+
+        <div style={{ fontSize: "11px", color: "#aaa", marginBottom: "12px", background: "#fff", border: "1px solid #e8e4dc", borderRadius: "8px", padding: "10px 12px", lineHeight: "1.7" }}>
+          💡 Registra con <strong>[pagar]</strong> o <strong>[cobrar]</strong>:<br/>
+          <span style={{ color: "#bbb", fontSize: "10px" }}>-$500 - personal - deuda Luis [pagar]<br/>+$300 - personal - te deben Ana [cobrar]<br/>Agrega (nu) o (klar) para marcarla como digital.</span>
+        </div>
+
+        {/* POR COBRAR */}
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+            <span style={{ fontSize: "10px", color: "#f59e0b", letterSpacing: ".08em", fontWeight: 700 }}>POR COBRAR</span>
+            <span style={{ fontSize: "13px", fontWeight: 700, color: "#f59e0b" }}>{fmt(pendingCollect)}</span>
+          </div>
+          {debtsToCollect.filter(d => d.isDigital).length > 0 && (
+            <>
+              <div style={{ fontSize: "9px", color: "#3b82f6", letterSpacing: ".1em", fontWeight: 700, marginBottom: "5px" }}>💳 DIGITAL</div>
+              {debtsToCollect.filter(d => d.isDigital).map(d => <DebtRow key={d.id} d={d} onToggle={toggleDebt} onDelete={deleteDebt} />)}
+              <div className="divider" />
+            </>
+          )}
+          <div style={{ fontSize: "9px", color: "#888", letterSpacing: ".1em", fontWeight: 700, marginBottom: "5px" }}>💵 EFECTIVO</div>
+          {debtsToCollect.filter(d => !d.isDigital).length === 0
+            ? <div style={{ fontSize: "11px", color: "#ccc", padding: "6px 0" }}>Sin deudas por cobrar en efectivo</div>
+            : debtsToCollect.filter(d => !d.isDigital).map(d => <DebtRow key={d.id} d={d} onToggle={toggleDebt} onDelete={deleteDebt} />)
+          }
+        </div>
+
+        {/* POR PAGAR */}
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+            <span style={{ fontSize: "10px", color: "#e94560", letterSpacing: ".08em", fontWeight: 700 }}>POR PAGAR</span>
+            <span style={{ fontSize: "13px", fontWeight: 700, color: "#e94560" }}>{fmt(pendingPay)}</span>
+          </div>
+          {debtsToPay.filter(d => d.isDigital).length > 0 && (
+            <>
+              <div style={{ fontSize: "9px", color: "#3b82f6", letterSpacing: ".1em", fontWeight: 700, marginBottom: "5px" }}>💳 DIGITAL</div>
+              {debtsToPay.filter(d => d.isDigital).map(d => <DebtRow key={d.id} d={d} onToggle={toggleDebt} onDelete={deleteDebt} />)}
+              <div className="divider" />
+            </>
+          )}
+          <div style={{ fontSize: "9px", color: "#888", letterSpacing: ".1em", fontWeight: 700, marginBottom: "5px" }}>💵 EFECTIVO</div>
+          {debtsToPay.filter(d => !d.isDigital).length === 0
+            ? <div style={{ fontSize: "11px", color: "#ccc", padding: "6px 0" }}>Sin deudas por pagar en efectivo</div>
+            : debtsToPay.filter(d => !d.isDigital).map(d => <DebtRow key={d.id} d={d} onToggle={toggleDebt} onDelete={deleteDebt} />)
+          }
+        </div>
+      </>
+    )}
+
+    {/* ═══ PRESUPUESTO ═══ */}
+    {tab === "presupuesto" && (
+      <div className="card">
+        <div style={{ fontSize: "10px", color: "#999", letterSpacing: ".08em", marginBottom: "4px" }}>PRESUPUESTO MENSUAL</div>
+        <div style={{ fontSize: "11px", color: "#ccc", marginBottom: "14px" }}>Límite por categoría</div>
+        {Object.keys(CATEGORY_COLORS).filter(c => c !== "Ingreso").map(cat => {
+          const spent = expByCat[cat] || 0;
+          const budget = budgets[cat] || 0;
+          const pct = budget > 0 ? Math.min((spent / budget) * 100, 100) : 0;
+          const over = budget > 0 && spent > budget;
+          return (
+            <div key={cat} style={{ marginBottom: "14px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "3px" }}>
+                <span style={{ fontSize: "12px", display: "flex", alignItems: "center", gap: "5px" }}>
+                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: CATEGORY_COLORS[cat], display: "inline-block" }} />{cat}
+                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span style={{ fontSize: "10px", color: over ? "#e94560" : "#aaa" }}>{fmt(spent)}{budget > 0 ? ` / ${fmt(budget)}` : ""}</span>
+                  <input type="number" placeholder="Límite" value={budgets[cat] || ""}
+                    onChange={e => setBudgets(p => ({...p, [cat]: Number(e.target.value)}))}
+                    style={{ width: "78px", border: "1px solid #e8e4dc", borderRadius: "5px", padding: "4px 8px", fontFamily: "inherit", fontSize: "11px", outline: "none", textAlign: "right" }}
+                  />
+                </div>
+              </div>
+              {budget > 0 && (
+                <div style={{ height: "4px", background: "#f0ece4", borderRadius: "2px", overflow: "hidden" }}>
+                  <div style={{ width: `${pct}%`, height: "100%", background: over ? "#e94560" : CATEGORY_COLORS[cat], borderRadius: "2px", transition: "width .5s" }} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    )}
+  </div>
+</div>
+```
+
+);
+}
